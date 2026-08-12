@@ -61,6 +61,37 @@ for (let i = 0; i < segmentCount; i++) {
   })
 }
 
+/*
+ * =========================
+ * TÊTE
+ * =========================
+ *
+ * L'angle de la tête est distinct de l'angle
+ * du corps : il réagit plus vite au curseur,
+ * ce qui donne l'impression que la tête
+ * "anticipe" le mouvement avant le reste.
+ */
+
+let headAngle = 0
+
+/*
+ * =========================
+ * QUEUE
+ * =========================
+ */
+
+const tailCount = 10
+const tailSegmentLength = 14
+
+const tail: Point[] = []
+
+for (let i = 0; i < tailCount; i++) {
+  tail.push({
+    x: segments[segments.length - 1].x - i * tailSegmentLength,
+    y: segments[segments.length - 1].y,
+  })
+}
+
 const legs: Leg[] = [
   {
     hip: { x: 0, y: 0 },
@@ -151,6 +182,20 @@ function distance(a: Point, b: Point) {
   return Math.sqrt(dx * dx + dy * dy)
 }
 
+function normalizeAngle(angle: number) {
+  let result = angle
+
+  while (result > Math.PI) {
+    result -= Math.PI * 2
+  }
+
+  while (result < -Math.PI) {
+    result += Math.PI * 2
+  }
+
+  return result
+}
+
 function updateGecko() {
   const dx = mouse.x - gecko.x
   const dy = mouse.y - gecko.y
@@ -169,15 +214,7 @@ function updateGecko() {
 
     const targetAngle = Math.atan2(dy, dx)
 
-    let difference = targetAngle - gecko.angle
-
-    while (difference > Math.PI) {
-      difference -= Math.PI * 2
-    }
-
-    while (difference < -Math.PI) {
-      difference += Math.PI * 2
-    }
+    const difference = normalizeAngle(targetAngle - gecko.angle)
 
     gecko.angle += difference * 0.08
   } else {
@@ -206,6 +243,57 @@ function updateSkeleton() {
 
     current.x = previous.x + (dx / d) * segmentLength
     current.y = previous.y + (dy / d) * segmentLength
+  }
+}
+
+/*
+ * =========================
+ * MOUVEMENT DE LA TÊTE
+ * =========================
+ *
+ * On vise directement le curseur, avec un
+ * lissage plus rapide (0.18) que celui du
+ * corps (0.08). La tête "arrive" donc avant
+ * le reste du squelette.
+ */
+
+function updateHead() {
+  const dx = mouse.x - segments[0].x
+  const dy = mouse.y - segments[0].y
+
+  const targetAngle = Math.atan2(dy, dx)
+
+  const difference = normalizeAngle(targetAngle - headAngle)
+
+  headAngle += difference * 0.18
+}
+
+/*
+ * =========================
+ * MOUVEMENT DE LA QUEUE
+ * =========================
+ */
+
+function updateTail() {
+  const anchor = segments[segments.length - 1]
+
+  for (let i = 0; i < tail.length; i++) {
+    const previous = i === 0 ? anchor : tail[i - 1]
+    const current = tail[i]
+
+    const dx = previous.x - current.x
+    const dy = previous.y - current.y
+
+    const d = Math.sqrt(dx * dx + dy * dy)
+
+    if (d === 0) continue
+
+    const diff = d - tailSegmentLength
+
+    const ease = 0.55 - i * 0.02
+
+    current.x += (dx / d) * diff * ease
+    current.y += (dy / d) * diff * ease
   }
 }
 
@@ -302,9 +390,6 @@ function updateLeg(leg: Leg) {
   }
 
   if (leg.stepping) {
-    // On remet la cible à jour en continu : le pied
-    // "poursuit" la position idéale au lieu de viser
-    // un point figé au démarrage du pas.
     leg.targetX = desired.x
     leg.targetY = desired.y
 
@@ -332,6 +417,28 @@ function updateLeg(leg: Leg) {
   leg.target.y = leg.foot.y
 
   solveIK(leg)
+}
+
+function drawTail() {
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  const anchor = segments[segments.length - 1]
+
+  for (let i = 0; i < tail.length; i++) {
+    const previous = i === 0 ? anchor : tail[i - 1]
+    const current = tail[i]
+
+    ctx.beginPath()
+    ctx.moveTo(previous.x, previous.y)
+    ctx.lineTo(current.x, current.y)
+
+    const width = 7 - i * 0.55
+
+    ctx.strokeStyle = '#c8c8c8'
+    ctx.lineWidth = Math.max(width, 1)
+    ctx.stroke()
+  }
 }
 
 function drawSkeleton() {
@@ -385,21 +492,118 @@ function drawLeg(leg: Leg) {
   ctx.fill()
 }
 
+/*
+ * =========================
+ * DESSIN DE LA TÊTE ET DES YEUX
+ * =========================
+ */
+
+function drawHead() {
+  const head = segments[0]
+
+  const forwardX = Math.cos(headAngle)
+  const forwardY = Math.sin(headAngle)
+
+  const sideX = Math.cos(headAngle + Math.PI / 2)
+  const sideY = Math.sin(headAngle + Math.PI / 2)
+
+  /*
+   * Forme simple de la tête : un petit
+   * museau triangulaire dans l'axe du regard.
+   */
+
+  const noseX = head.x + forwardX * 16
+  const noseY = head.y + forwardY * 16
+
+  const backLeftX = head.x - forwardX * 6 + sideX * 9
+  const backLeftY = head.y - forwardY * 6 + sideY * 9
+
+  const backRightX = head.x - forwardX * 6 - sideX * 9
+  const backRightY = head.y - forwardY * 6 - sideY * 9
+
+  ctx.beginPath()
+  ctx.moveTo(noseX, noseY)
+  ctx.lineTo(backLeftX, backLeftY)
+  ctx.lineTo(backRightX, backRightY)
+  ctx.closePath()
+
+  ctx.fillStyle = '#e0e0e0'
+  ctx.fill()
+
+  /*
+   * Position des orbites, de part et
+   * d'autre du museau.
+   */
+
+  const eyeForward = 6
+  const eyeSide = 6
+  const eyeRadius = 4
+  const pupilRadius = 2
+  const pupilRange = 1.6
+
+  const eyeCenters = [
+    {
+      x: head.x + forwardX * eyeForward + sideX * eyeSide,
+      y: head.y + forwardY * eyeForward + sideY * eyeSide,
+    },
+    {
+      x: head.x + forwardX * eyeForward - sideX * eyeSide,
+      y: head.y + forwardY * eyeForward - sideY * eyeSide,
+    },
+  ]
+
+  for (const eye of eyeCenters) {
+    /*
+     * L'œil (globe) suit la tête.
+     */
+    ctx.beginPath()
+    ctx.arc(eye.x, eye.y, eyeRadius, 0, Math.PI * 2)
+    ctx.fillStyle = '#050505'
+    ctx.fill()
+
+    /*
+     * La pupille, elle, vise directement le
+     * curseur, indépendamment de la tête —
+     * c'est ce qui donne l'impression d'un
+     * regard vivant.
+     */
+    const dx = mouse.x - eye.x
+    const dy = mouse.y - eye.y
+
+    const d = Math.sqrt(dx * dx + dy * dy)
+
+    const pupilX =
+      d === 0 ? eye.x : eye.x + (dx / d) * pupilRange
+    const pupilY =
+      d === 0 ? eye.y : eye.y + (dy / d) * pupilRange
+
+    ctx.beginPath()
+    ctx.arc(pupilX, pupilY, pupilRadius, 0, Math.PI * 2)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+  }
+}
+
 function animate() {
   ctx.clearRect(0, 0, canvas.width, canvas.height)
 
   updateGecko()
   updateSkeleton()
+  updateHead()
+  updateTail()
 
   for (const leg of legs) {
     updateLeg(leg)
   }
 
+  drawTail()
   drawSkeleton()
 
   for (const leg of legs) {
     drawLeg(leg)
   }
+
+  drawHead()
 
   requestAnimationFrame(animate)
 }
